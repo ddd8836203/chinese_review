@@ -28,6 +28,7 @@
 
   --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
   --font-num: "Outfit", "Noto Sans TC", system-ui, sans-serif;
+  --font-scale: 1;
 }
 
 * { box-sizing: border-box; }
@@ -2199,13 +2200,13 @@ h1, h2, h3, h4 { margin: 0; line-height: 1.3; }
   }
 }
 
-/* 閱讀字級放大切換 */
-body.font-scale-lg .passage-body { font-size: 19px; line-height: 1.95; }
-body.font-scale-lg .q-text { font-size: 23px; }
-body.font-scale-lg .sub-q-stem { font-size: 20px; }
-body.font-scale-lg .opt-text { font-size: 19px; }
-body.font-scale-lg .hw-stem-box,
-body.font-scale-lg .hw-story-seg-body { font-size: 24px; }
+/* 閱讀字級放大切換（舊版類別相容 fallback，實際縮放由集中式 --font-scale 控制） */
+body.font-scale-lg .passage-body { font-size: calc(17px * var(--font-scale, 1.15)); line-height: 1.95; }
+body.font-scale-lg .q-text { font-size: calc(clamp(21px, 2.6vw, 27px) * var(--font-scale, 1.15)); }
+body.font-scale-lg .sub-q-stem { font-size: calc(17.5px * var(--font-scale, 1.15)); }
+body.font-scale-lg .opt-text { font-size: calc(19px * var(--font-scale, 1.15)); }
+body.font-scale-lg .hw-stem-box { font-size: calc(21px * var(--font-scale, 1.15)); }
+body.font-scale-lg .hw-story-seg-body { font-size: calc(20px * var(--font-scale, 1.15)); }
 
 /* A4 列印共用題組箱 */
 .print-passage-box {
@@ -2234,5 +2235,211 @@ body.font-scale-lg .hw-story-seg-body { font-size: 24px; }
   .print-passage-box {
     background: #ffffff;
     border-color: #64748b;
+  }
+}
+
+/* =========================================================
+   全域字級縮放 (--font-scale) ＋ 護眼暖紙底 ＋ 列印鎖定
+   ========================================================= */
+.nav-compact {
+  white-space: nowrap;
+}
+
+.q-text {
+  font-size: calc(clamp(21px, 2.6vw, 27px) * var(--font-scale, 1));
+}
+.opt-btn {
+  font-size: calc(18px * var(--font-scale, 1));
+}
+.opt-text {
+  font-size: calc(19px * var(--font-scale, 1));
+}
+.options-grid.multi-opts .opt-btn {
+  font-size: calc(16px * var(--font-scale, 1));
+}
+.options-grid.cloze-compact-grid .opt-btn {
+  font-size: calc(14.5px * var(--font-scale, 1));
+}
+.passage-title-text {
+  font-size: calc(15px * var(--font-scale, 1));
+}
+.passage-body {
+  font-size: calc(17px * var(--font-scale, 1));
+  line-height: 1.95;
+}
+.sub-q-stem {
+  font-size: calc(17.5px * var(--font-scale, 1));
+}
+.sub-q-ans-row {
+  font-size: calc(15px * var(--font-scale, 1));
+}
+.sub-q-details summary {
+  font-size: calc(14px * var(--font-scale, 1));
+}
+.hw-stem-box {
+  font-size: calc(21px * var(--font-scale, 1));
+}
+.hw-inline-blank .hw-ans {
+  font-size: calc(23px * var(--font-scale, 1));
+  min-width: calc(38px * var(--font-scale, 1));
+  min-height: calc(38px * var(--font-scale, 1));
+  height: auto;
+}
+.hw-story-seg-body {
+  font-size: calc(20px * var(--font-scale, 1));
+}
+.hw-guide-banner {
+  font-size: calc(14.5px * var(--font-scale, 1));
+}
+.box.steps ol {
+  font-size: calc(18px * var(--font-scale, 1));
+}
+.exp-4d-grid .exp-row h4 {
+  font-size: calc(15px * var(--font-scale, 1));
+}
+.exp-4d-grid .exp-row p,
+.exp-4d-grid .exp-row li,
+.exp-4d-body,
+.exp-4d-grid .exp-purpose > div,
+.d2-steps,
+.d3-list {
+  font-size: calc(15.5px * var(--font-scale, 1));
+}
+.d2-insight {
+  font-size: calc(14.5px * var(--font-scale, 1));
+}
+.vis-title {
+  font-size: calc(13.5px * var(--font-scale, 1));
+}
+.rad-char {
+  font-size: calc(26px * var(--font-scale, 1));
+}
+.rad-part {
+  font-size: calc(12.5px * var(--font-scale, 1));
+}
+.rad-mean {
+  font-size: calc(13px * var(--font-scale, 1));
+}
+.traffic-row {
+  font-size: calc(14px * var(--font-scale, 1));
+}
+.flow-lbl {
+  font-size: calc(12px * var(--font-scale, 1));
+}
+.flow-txt {
+  font-size: calc(13px * var(--font-scale, 1));
+}
+.ext-3e-box summary {
+  font-size: calc(14px * var(--font-scale, 1));
+}
+.ext-3e-body,
+.ext-sec h5 {
+  font-size: calc(14.5px * var(--font-scale, 1));
+}
+.err-item .q-mini {
+  font-size: calc(17px * var(--font-scale, 1));
+}
+
+/* 145% 大字級防溢位保護 */
+.q-card,
+.exp-4d-grid,
+.exp-4d-grid .exp-row,
+.exp-4d-grid .exp-visual,
+.radical-grid,
+.traffic-list,
+.flow-strip,
+.ext-3e-box,
+.sub-q-card,
+.hw-story-seg,
+.hw-stem-box,
+.passage-pane,
+.err-item {
+  overflow-x: auto;
+  max-width: 100%;
+  word-break: break-word;
+}
+
+/* 護眼暖紙底 (body.warm-paper) */
+body.warm-paper {
+  --bg: #f6efe0;
+  --card: #fcf7eb;
+  --card-solid: #fcf7eb;
+  --line: #e2d5b5;
+  --ink: #231f1a;
+  --ink-2: #4a4134;
+  --ink-3: #6e6252;
+  background: var(--bg);
+  color: var(--ink);
+}
+body.warm-paper .bg-blobs {
+  opacity: 0.22;
+}
+body.warm-paper .topbar {
+  background: rgba(246, 239, 224, 0.94);
+  border-bottom-color: rgba(180, 145, 90, 0.25);
+}
+body.warm-paper .glass,
+body.warm-paper .q-card,
+body.warm-paper .setup-panel,
+body.warm-paper .sub-q-card,
+body.warm-paper .hw-story-seg,
+body.warm-paper .err-item,
+body.warm-paper .box {
+  background: var(--card-solid);
+  border-color: var(--line);
+  color: var(--ink);
+}
+body.warm-paper .opt-btn:not(.opt-correct):not(.opt-wrong):not(.opt-selected-pending) {
+  background: var(--card-solid);
+  border-color: var(--line);
+  color: var(--ink);
+}
+body.warm-paper .passage-pane {
+  background: #f4ead3;
+  border-color: var(--line);
+  color: var(--ink);
+}
+body.warm-paper .passage-pane-head {
+  border-bottom-color: var(--line);
+}
+body.warm-paper .passage-body {
+  color: var(--ink-2);
+}
+body.warm-paper .feedback,
+body.warm-paper .sub-q-details {
+  background: #f6efe0;
+  border-color: var(--line);
+}
+body.warm-paper .exp-4d-grid .exp-row {
+  border-color: var(--line);
+}
+body.warm-paper .exp-4d-grid .exp-visual {
+  background: #faf3e3;
+}
+body.warm-paper .radical-card,
+body.warm-paper .flow-node {
+  background: #fcf7eb;
+  border-color: var(--line);
+}
+body.warm-paper .hw-stem-box {
+  background: linear-gradient(145deg, #fcf7eb, #f6ebd0);
+  border-color: #dec99a;
+  color: var(--ink);
+}
+body.warm-paper .hw-inline-blank {
+  background: #fffdf7;
+}
+
+@media print {
+  :root {
+    --font-scale: 1 !important;
+  }
+  html,
+  body,
+  body.warm-paper {
+    background: #ffffff !important;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --card-solid: #ffffff;
   }
 }

@@ -7,7 +7,9 @@ const ACTIVE_USER_KEY = 'g6_chinese_active_user';
 const LEGACY_MIGRATED_KEY = 'g6_chinese_legacy_migrated_v2';
 const CLOUD_SYNC_URL_KEY = 'g6_chinese_firebase_db_url';
 const FONT_SCALE_KEY = 'g6_chinese_font_scale';
+const WARM_PAPER_KEY = 'g6_chinese_warm_paper';
 const DEFAULT_FIREBASE_DB_URL = 'https://math-review-6-default-rtdb.asia-southeast1.firebasedatabase.app';
+let fontCtrl = null;
 
 const USERS = [
   { id: 'rex',   name: 'Rex',    role: '正式學員', icon: '🦖', color: '#5b4bdb', bg: '#ede9fe', isTest: false },
@@ -441,19 +443,37 @@ function getPassageObj(q) {
   return getCleanPassages()[q.passageId] || null;
 }
 
+function syncInlineFontBtn() {
+  if (typeof document === 'undefined') return;
+  const btn = document.getElementById('btn-toggle-font-scale');
+  if (!btn) return;
+  const scale = fontCtrl ? fontCtrl.getScale() : (state.fontScale === 'lg' ? 1.3 : 1);
+  btn.textContent = `🔤 字級 ${Math.round(scale * 100)}%`;
+}
+
 function applyFontScale() {
+  if (fontCtrl) {
+    fontCtrl.apply();
+    return;
+  }
   if (typeof document !== 'undefined' && document.body && document.body.classList) {
     document.body.classList.toggle('font-scale-lg', state.fontScale === 'lg');
   }
 }
 
 function toggleFontScale() {
+  if (fontCtrl) {
+    if (fontCtrl.getScale() >= 1.44) {
+      fontCtrl.setScale(1, true);
+    } else {
+      fontCtrl.stepScale(1, true);
+    }
+    return;
+  }
   state.fontScale = state.fontScale === 'lg' ? 'normal' : 'lg';
   try { localStorage.setItem(FONT_SCALE_KEY, state.fontScale); } catch (e) {}
   applyFontScale();
-  if (state.view === 'quiz') {
-    renderQuizQuestion();
-  }
+  syncInlineFontBtn();
   showToast(state.fontScale === 'lg' ? '🔤 已切換為放大閱讀字體' : '🔤 已恢復標準閱讀字體');
 }
 
@@ -2094,7 +2114,7 @@ function renderQuizQuestion() {
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-font-scale" title="切換閱讀字體大小">
-              ${state.fontScale === 'lg' ? '🔤 標準字' : '🔤 放大字'}
+              🔤 字級 ${Math.round((fontCtrl ? fontCtrl.getScale() : (state.fontScale === 'lg' ? 1.3 : 1)) * 100)}%
             </button>
             ${groupExamImg ? `
               <button type="button" class="btn-crop-toggle ${inImgMode ? 'active' : ''}" id="btn-crop-toggle">
@@ -3611,6 +3631,22 @@ function checkDeepLinkOnLoad() {
 
 window.addEventListener('DOMContentLoaded', () => {
   migrateLegacyDataToRex();
+  if (window.FontScaleCore) {
+    fontCtrl = window.FontScaleCore.init({
+      triggerId: 'nav-font',
+      labelId: 'nav-font-label',
+      storageKey: FONT_SCALE_KEY,
+      warmKey: WARM_PAPER_KEY,
+      tabletDefault: 1.15,
+      desktopDefault: 1,
+      legacyLgClass: 'font-scale-lg',
+      showToast,
+      onChange: ({ scale }) => {
+        state.fontScale = scale >= 1.25 ? 'lg' : 'normal';
+        syncInlineFontBtn();
+      }
+    });
+  }
   applyFontScale();
   updateNavUserUI();
   updateNavBadge();

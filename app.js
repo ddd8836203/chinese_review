@@ -943,6 +943,12 @@ function filterQuestionsByBatches(list) {
   return list.filter(q => state.selectedBatches.includes(q.batch));
 }
 
+function dashboardBatchesToPrintBatch() {
+  const valid = ALL_BATCH_TYPES.filter(b => Array.isArray(state.selectedBatches) && state.selectedBatches.includes(b));
+  if (valid.length === 0 || valid.length >= ALL_BATCH_TYPES.length) return 'ALL';
+  return valid.length === 1 ? valid[0] : valid;
+}
+
 function getUnitStats(unitId) {
   const bank = getCleanBank();
   let all = bank.filter(q => belongsToUnit(q, unitId));
@@ -1290,6 +1296,7 @@ function renderDashboardView() {
     btn.addEventListener('click', () => {
       const tId = btn.getAttribute('data-print-topic');
       state.printConfig.topicId = tId;
+      state.printConfig.batch = dashboardBatchesToPrintBatch();
       state.printSelectionIds = null;
       renderPrintSetupView();
     });
@@ -1313,6 +1320,7 @@ function renderDashboardView() {
       const uId = btn.getAttribute('data-print-unit');
       state.printConfig.topicId = null;
       state.printConfig.unitIds = [uId];
+      state.printConfig.batch = dashboardBatchesToPrintBatch();
       state.printSelectionIds = null;
       renderPrintSetupView();
     });
@@ -2880,6 +2888,46 @@ function getPrintBand(q) {
   return 'hard';
 }
 
+function normalizePrintSelection(raw, defs, counts) {
+  if (typeof window !== 'undefined' && window.PrintQRCore && typeof window.PrintQRCore.normalizeMultiSelection === 'function') {
+    return window.PrintQRCore.normalizeMultiSelection(raw, defs, counts);
+  }
+  const validNonAll = defs.map(d => d.id).filter(id => id && id !== 'ALL');
+  const nonZeroIds = counts ? validNonAll.filter(id => (counts[id] || 0) > 0) : validNonAll;
+  if (raw == null || raw === '' || raw === 'ALL') return ['ALL'];
+  const rawArr = Array.isArray(raw) ? raw : [raw];
+  if (rawArr.length === 0 || rawArr.includes('ALL')) return ['ALL'];
+  const rawSet = new Set(rawArr.map(v => String(v)));
+  const filtered = nonZeroIds.filter(id => rawSet.has(id));
+  if (filtered.length === 0 || (nonZeroIds.length > 0 && filtered.length >= nonZeroIds.length)) {
+    return ['ALL'];
+  }
+  return filtered;
+}
+
+function togglePrintSelection(current, clickedId, defs, counts) {
+  if (typeof window !== 'undefined' && window.PrintQRCore && typeof window.PrintQRCore.toggleMultiSelection === 'function') {
+    return window.PrintQRCore.toggleMultiSelection(current, clickedId, defs, counts);
+  }
+  if (!clickedId || clickedId === 'ALL') return ['ALL'];
+  const cur = normalizePrintSelection(current, defs, counts);
+  if (cur.includes('ALL')) return normalizePrintSelection([clickedId], defs, counts);
+  const next = cur.includes(clickedId) ? cur.filter(id => id !== clickedId) : [...cur, clickedId];
+  return normalizePrintSelection(next, defs, counts);
+}
+
+function isPrintSelectionActive(activeVal, id) {
+  if (typeof window !== 'undefined' && window.PrintQRCore && typeof window.PrintQRCore.isSelectionActive === 'function') {
+    return window.PrintQRCore.isSelectionActive(activeVal, id);
+  }
+  if (Array.isArray(activeVal)) {
+    if (activeVal.length === 0 || activeVal.includes('ALL')) return id === 'ALL';
+    return id !== 'ALL' && activeVal.includes(id);
+  }
+  if (!activeVal || activeVal === 'ALL') return id === 'ALL';
+  return activeVal === id;
+}
+
 function getPrintCascadeData() {
   const bank = getCleanBank();
   const activeTopicId = state.printConfig.topicId;
@@ -2899,62 +2947,47 @@ function getPrintCascadeData() {
     basePool = bank.filter(q => normalUnitIds.some(uId => belongsToUnit(q, uId)));
   }
 
+  const reqBatch = state.printConfig.batch || 'ALL';
+  const reqBand = state.printConfig.band || 'ALL';
+  let cascadeRes;
   if (window.PrintQRCore && typeof window.PrintQRCore.computeCascadeCounts === 'function') {
-    const cascadeRes = window.PrintQRCore.computeCascadeCounts({
+    cascadeRes = window.PrintQRCore.computeCascadeCounts({
       basePool,
       batchDefs: PRINT_BATCH_DEFS,
       bandDefs: PRINT_BAND_DEFS,
-      activeBatch: state.printConfig.batch || 'ALL',
-      activeBand: state.printConfig.band || 'ALL',
+      activeBatch: reqBatch,
+      activeBand: reqBand,
       getBatch: q => (q && q.batch) || '',
       getBand: getPrintBand,
     });
-    state.printConfig.batch = cascadeRes.activeBatch;
-    state.printConfig.band = cascadeRes.activeBand;
-    return {
-      ...cascadeRes,
-      hasErrorBook,
-      normalUnitIds,
-      activeTopicId,
-    };
+  } else {
+    const batchCounts = { ALL: basePool.length };
+    PRINT_BATCH_DEFS.forEach(b => {
+      if (b.id !== 'ALL') batchCounts[b.id] = basePool.filter(q => ((q && q.batch) || '') === b.id).length;
+    });
+    const activeBatches = normalizePrintSelection(reqBatch, PRINT_BATCH_DEFS, batchCounts);
+    const batchPool = activeBatches.includes('ALL')
+      ? basePool
+      : basePool.filter(q => activeBatches.includes((q && q.batch) || ''));
+
+    const bandCounts = { ALL: batchPool.length };
+    PRINT_BAND_DEFS.forEach(bd => {
+      if (bd.id !== 'ALL') bandCounts[bd.id] = batchPool.filter(q => getPrintBand(q) === bd.id).length;
+    });
+    const activeBands = normalizePrintSelection(reqBand, PRINT_BAND_DEFS, bandCounts);
+    const pool = activeBands.includes('ALL')
+      ? batchPool
+      : batchPool.filter(q => activeBands.includes(getPrintBand(q)));
+
+    const activeBatch = activeBatches.length === 1 ? activeBatches[0] : activeBatches;
+    const activeBand = activeBands.length === 1 ? activeBands[0] : activeBands;
+    cascadeRes = { basePool, batchPool, pool, batchCounts, bandCounts, activeBatch, activeBand, activeBatches, activeBands };
   }
 
-  const batchCounts = { ALL: basePool.length };
-  PRINT_BATCH_DEFS.forEach(b => {
-    if (b.id !== 'ALL') batchCounts[b.id] = basePool.filter(q => ((q && q.batch) || '') === b.id).length;
-  });
-  let activeBatch = state.printConfig.batch || 'ALL';
-  if (!PRINT_BATCH_DEFS.some(b => b.id === activeBatch) || (activeBatch !== 'ALL' && (batchCounts[activeBatch] || 0) === 0)) {
-    activeBatch = 'ALL';
-  }
-  state.printConfig.batch = activeBatch;
-
-  const batchPool = activeBatch === 'ALL'
-    ? basePool
-    : basePool.filter(q => ((q && q.batch) || '') === activeBatch);
-
-  const bandCounts = { ALL: batchPool.length };
-  PRINT_BAND_DEFS.forEach(bd => {
-    if (bd.id !== 'ALL') bandCounts[bd.id] = batchPool.filter(q => getPrintBand(q) === bd.id).length;
-  });
-  let activeBand = state.printConfig.band || 'ALL';
-  if (!PRINT_BAND_DEFS.some(bd => bd.id === activeBand) || (activeBand !== 'ALL' && (bandCounts[activeBand] || 0) === 0)) {
-    activeBand = 'ALL';
-  }
-  state.printConfig.band = activeBand;
-
-  const pool = activeBand === 'ALL'
-    ? batchPool
-    : batchPool.filter(q => getPrintBand(q) === activeBand);
-
+  state.printConfig.batch = cascadeRes.activeBatch;
+  state.printConfig.band = cascadeRes.activeBand;
   return {
-    basePool,
-    batchPool,
-    pool,
-    batchCounts,
-    bandCounts,
-    activeBatch,
-    activeBand,
+    ...cascadeRes,
     hasErrorBook,
     normalUnitIds,
     activeTopicId,
@@ -2998,16 +3031,16 @@ function renderPrintSetupView() {
 
   const batchChipsHtml = PRINT_BATCH_DEFS.map(b => {
     const cnt = cascade.batchCounts[b.id] || 0;
-    const isOn = (state.printConfig.batch || 'ALL') === b.id;
+    const isOn = isPrintSelectionActive(cascade.activeBatches, b.id);
     const disabled = b.id !== 'ALL' && cnt === 0 ? 'disabled' : '';
-    return `<button type="button" class="chip ${isOn ? 'on' : ''}" data-print-batch="${b.id}" ${disabled}>${b.label} <small>(${cnt})</small></button>`;
+    return `<button type="button" class="chip ${isOn ? 'on' : ''}" data-print-batch="${b.id}" aria-pressed="${isOn ? 'true' : 'false'}" ${disabled}>${b.label} <small>(${cnt})</small></button>`;
   }).join('');
 
   const bandChipsHtml = PRINT_BAND_DEFS.map(bd => {
     const cnt = cascade.bandCounts[bd.id] || 0;
-    const isOn = (state.printConfig.band || 'ALL') === bd.id;
+    const isOn = isPrintSelectionActive(cascade.activeBands, bd.id);
     const disabled = bd.id !== 'ALL' && cnt === 0 ? 'disabled' : '';
-    return `<button type="button" class="chip ${isOn ? 'on' : ''}" data-print-band="${bd.id}" ${disabled}>${bd.label} <small>(${cnt})</small></button>`;
+    return `<button type="button" class="chip ${isOn ? 'on' : ''}" data-print-band="${bd.id}" aria-pressed="${isOn ? 'true' : 'false'}" ${disabled}>${bd.label} <small>(${cnt})</small></button>`;
   }).join('');
 
   const topicsList = getCleanTopics();
@@ -3086,7 +3119,9 @@ function renderPrintSetupView() {
     app.querySelectorAll('[data-print-batch]').forEach(btn => {
       const bId = btn.getAttribute('data-print-batch');
       const cnt = next.batchCounts[bId] || 0;
-      btn.classList.toggle('on', state.printConfig.batch === bId);
+      const isOn = isPrintSelectionActive(next.activeBatches, bId);
+      btn.classList.toggle('on', isOn);
+      btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
       btn.disabled = bId !== 'ALL' && cnt === 0;
       const sm = btn.querySelector('small');
       if (sm) sm.textContent = `(${cnt})`;
@@ -3094,7 +3129,9 @@ function renderPrintSetupView() {
     app.querySelectorAll('[data-print-band]').forEach(btn => {
       const bdId = btn.getAttribute('data-print-band');
       const cnt = next.bandCounts[bdId] || 0;
-      btn.classList.toggle('on', state.printConfig.band === bdId);
+      const isOn = isPrintSelectionActive(next.activeBands, bdId);
+      btn.classList.toggle('on', isOn);
+      btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
       btn.disabled = bdId !== 'ALL' && cnt === 0;
       const sm = btn.querySelector('small');
       if (sm) sm.textContent = `(${cnt})`;
@@ -3170,7 +3207,15 @@ function renderPrintSetupView() {
   app.querySelectorAll('[data-print-batch]').forEach(btn => {
     btn.onclick = () => {
       if (btn.disabled) return;
-      state.printConfig.batch = btn.getAttribute('data-print-batch') || 'ALL';
+      const clickedId = btn.getAttribute('data-print-batch') || 'ALL';
+      const curCascade = getPrintCascadeData();
+      const nextList = togglePrintSelection(
+        curCascade.activeBatches,
+        clickedId,
+        PRINT_BATCH_DEFS,
+        curCascade.batchCounts
+      );
+      state.printConfig.batch = nextList.length === 1 ? nextList[0] : nextList;
       state.printSelectionIds = null;
       syncPrintControlsUI();
       renderPaperSheet();
@@ -3180,7 +3225,15 @@ function renderPrintSetupView() {
   app.querySelectorAll('[data-print-band]').forEach(btn => {
     btn.onclick = () => {
       if (btn.disabled) return;
-      state.printConfig.band = btn.getAttribute('data-print-band') || 'ALL';
+      const clickedId = btn.getAttribute('data-print-band') || 'ALL';
+      const curCascade = getPrintCascadeData();
+      const nextList = togglePrintSelection(
+        curCascade.activeBands,
+        clickedId,
+        PRINT_BAND_DEFS,
+        curCascade.bandCounts
+      );
+      state.printConfig.band = nextList.length === 1 ? nextList[0] : nextList;
       state.printSelectionIds = null;
       syncPrintControlsUI();
       renderPaperSheet();
@@ -3402,12 +3455,18 @@ function renderPaperSheet() {
     }
   }).join('');
 
+  const batchLabel = (Array.isArray(cascade.activeBatches) && !cascade.activeBatches.includes('ALL'))
+    ? PRINT_BATCH_DEFS.filter(b => b.id !== 'ALL' && cascade.activeBatches.includes(b.id)).map(b => b.label).join('＋')
+    : '';
+  const printDiffLabel = (Array.isArray(cascade.activeBands) && !cascade.activeBands.includes('ALL'))
+    ? PRINT_BAND_DEFS.filter(bd => bd.id !== 'ALL' && cascade.activeBands.includes(bd.id)).map(bd => bd.short || bd.label).join('＋')
+    : '';
   container.innerHTML = `
     <div class="paper">
       <div class="paper-head">
         <div>
           <h2>六上國語特訓・${isParentMode ? '🔑 家長詳解攻略卷' : '隨堂實戰測驗卷'}</h2>
-          <div class="sub">範圍：${titleUnits}（共 ${selected.length} 題／可用 ${pool.length} 題）</div>
+          <div class="sub">範圍：${titleUnits}${batchLabel ? ` ｜ 題型：${batchLabel}` : ''}${printDiffLabel ? ` ｜ 難度：${printDiffLabel}` : ''}（共 ${selected.length} 題／可用 ${pool.length} 題）</div>
           <div class="paper-fields">
             <span>姓名：<b>${curUser.name}</b></span>
             <span>日期：<i></i></span>

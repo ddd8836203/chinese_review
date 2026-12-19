@@ -49,6 +49,8 @@ const state = {
   errorFilterTopic: null,
 
   // Print setup config
+  printTab: 'exam', // 'exam' | 'study_guide'
+  studyGuideTargetLesson: null,
   printConfig: {
     unitIds: ['L1'],
     topicId: null,
@@ -370,8 +372,12 @@ function switchUser(uid) {
   updateNavUserUI();
   updateNavBadge();
   syncFromCloud(uid, false);
-  state.view = 'dashboard';
-  renderDashboardView();
+  if (state.view === 'print') {
+    renderPrintSetupView(state.printTab || 'exam', state.studyGuideTargetLesson || null);
+  } else {
+    state.view = 'dashboard';
+    renderDashboardView();
+  }
   showToast(`已切換為：${getCurrentUserObj().icon} ${getCurrentUserObj().name}`);
 }
 
@@ -1044,6 +1050,7 @@ function renderDashboardView() {
     const st = getUnitStats(u.id);
     const isLocked = st.total === 0;
     const isExamUnit = !!u.isExam;
+    const hasStudyGuide = ['L7', 'L8', 'L9', 'L10', 'L11', 'L12'].includes(u.id);
     const unitExamSchools = isExamUnit ? getExamSchoolsList(u.id) : [];
     const schCount = Math.max(0, unitExamSchools.length - 1);
     const curSch = isExamUnit ? getSelectedSchool(u.id) : 'ALL';
@@ -1079,9 +1086,12 @@ function renderDashboardView() {
                 🔥 消滅錯題 (${st.errCount})
               </button>
             </div>
-            <button class="btn btn-ghost btn-block" data-print-unit="${u.id}" ${isLocked ? 'disabled' : ''}>
-              🖨️ A4 出卷
-            </button>
+            <div class="u-actions-top-row">
+              <button class="btn btn-ghost ${hasStudyGuide ? '' : 'btn-block'}" data-print-unit="${u.id}" ${isLocked ? 'disabled' : ''}>
+                🖨️ A4 出卷
+              </button>
+              ${hasStudyGuide ? `<button class="btn btn-ghost sg-unit-guide-btn" data-open-study-guide="${u.id}">📖 重點</button>` : ''}
+            </div>
           </div>
         ` : `
           <div class="u-actions" style="margin-top: ${isExamUnit ? '10px' : 'auto'};">
@@ -1091,6 +1101,7 @@ function renderDashboardView() {
             <button class="btn btn-ghost" data-print-unit="${u.id}" ${isLocked ? 'disabled' : ''}>
               🖨️ A4 出卷
             </button>
+            ${hasStudyGuide ? `<button class="btn btn-ghost sg-unit-guide-btn" data-open-study-guide="${u.id}">📖 重點</button>` : ''}
           </div>
         `}
       </article>
@@ -1211,6 +1222,19 @@ function renderDashboardView() {
         </aside>
       ` : ''}
 
+      <aside class="sg-dash-banner">
+        <div>
+          <h3>📚 期末重點自修卡（L7～L12 ＋ 成語排雷總表）</h3>
+          <p>7 張 A4 正反雙面（14 面）｜課文結構圖・形近多音雙註・成語家族紅綠燈・16 校真題考頻</p>
+          <div class="sg-dash-banner-badges">
+            <span class="sg-dash-pill">🫣 網頁遮罩背誦</span>
+            <span class="sg-dash-pill is-warm">🔴 紅膜挖空列印</span>
+            <span class="sg-dash-pill is-gold">★ 私中／國一銜接</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-lg" id="btn-open-study-guide">立即看重點 / 印 A4</button>
+      </aside>
+
       ${topicsList.length > 0 ? `
         <div class="section-title">
           <h2>🎯 國語八大弱點專項挑戰</h2>
@@ -1322,9 +1346,21 @@ function renderDashboardView() {
       state.printConfig.unitIds = [uId];
       state.printConfig.batch = dashboardBatchesToPrintBatch();
       state.printSelectionIds = null;
-      renderPrintSetupView();
+      renderPrintSetupView('exam');
     });
   });
+
+  app.querySelectorAll('[data-open-study-guide]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const uId = btn.getAttribute('data-open-study-guide');
+      renderPrintSetupView('study_guide', uId);
+    });
+  });
+
+  const openGuideBannerBtn = document.getElementById('btn-open-study-guide');
+  if (openGuideBannerBtn) {
+    openGuideBannerBtn.addEventListener('click', () => renderPrintSetupView('study_guide'));
+  }
 
   const killAllBtn = document.getElementById('btn-kill-errors');
   if (killAllBtn) {
@@ -2994,8 +3030,53 @@ function getPrintCascadeData() {
   };
 }
 
-function renderPrintSetupView() {
+function renderPrintSetupView(initialTab = null, targetLessonId = null) {
   state.view = 'print';
+  if (initialTab === 'exam' || initialTab === 'study_guide') {
+    state.printTab = initialTab;
+  } else if (!state.printTab) {
+    state.printTab = 'exam';
+  }
+  if (targetLessonId) {
+    state.studyGuideTargetLesson = targetLessonId;
+  } else if (initialTab === 'study_guide') {
+    state.studyGuideTargetLesson = null;
+  }
+
+  const tabsHtml = `
+    <div class="print-view-tabs no-print" role="tablist" aria-label="列印與重點切換">
+      <button type="button" class="print-tab-btn ${state.printTab === 'exam' ? 'active' : ''}" data-print-tab="exam">📝 考卷出題</button>
+      <button type="button" class="print-tab-btn ${state.printTab === 'study_guide' ? 'active' : ''}" data-print-tab="study_guide">📚 期末重點自修卡（L7～L12＋總表）</button>
+    </div>
+  `;
+
+  const bindTabs = () => {
+    const appEl = document.getElementById('app');
+    if (!appEl) return;
+    appEl.querySelectorAll('[data-print-tab]').forEach(btn => {
+      btn.onclick = () => {
+        const nextTab = btn.getAttribute('data-print-tab');
+        if (nextTab && nextTab !== state.printTab) {
+          renderPrintSetupView(nextTab, nextTab === 'study_guide' ? state.studyGuideTargetLesson : null);
+        }
+      };
+    });
+  };
+
+  if (state.printTab === 'study_guide' && window.ChineseStudyGuide) {
+    const curUser = getCurrentUserObj();
+    const app = document.getElementById('app');
+    app.innerHTML = `<div class="view">${tabsHtml}<div id="sg-mount-root"></div></div>`;
+    bindTabs();
+    window.ChineseStudyGuide.mount(document.getElementById('sg-mount-root'), {
+      userName: curUser.name,
+      targetLessonId: state.studyGuideTargetLesson || null,
+      onBack: () => renderDashboardView(),
+      onStartQuiz: lid => startQuiz('unit', lid, getSelectedSchool(lid))
+    });
+    return;
+  }
+
   const eb = getErrorBook();
   const isErrChecked = state.printConfig.unitIds.includes('ERROR_BOOK');
   const errDisabled = eb.length === 0 && !isErrChecked;
@@ -3047,7 +3128,7 @@ function renderPrintSetupView() {
   const curPrintMode = state.printConfig.printMode || 'student';
   const app = document.getElementById('app');
   app.innerHTML = `
-    <div class="view print-setup">
+    <div class="view">${tabsHtml}<div class="print-setup">
       <aside class="glass setup-panel no-print">
         <h3>🖨️ A4 國語考卷設定</h3>
 
@@ -3109,9 +3190,10 @@ function renderPrintSetupView() {
       <section class="preview-wrap">
         <div id="paper-container"></div>
       </section>
-    </div>
+    </div></div>
   `;
 
+  bindTabs();
   renderPaperSheet();
 
   const syncPrintControlsUI = () => {
@@ -3713,7 +3795,7 @@ window.addEventListener('DOMContentLoaded', () => {
   document.getElementById('nav-home').onclick = () => renderDashboardView();
   document.getElementById('nav-user').onclick = () => openUserModal();
   document.getElementById('nav-errors').onclick = () => renderErrorBookView(null, null);
-  document.getElementById('nav-print').onclick = () => renderPrintSetupView();
+  document.getElementById('nav-print').onclick = () => renderPrintSetupView('exam');
   document.getElementById('nav-export').onclick = () => renderExportView();
 
   if (!checkDeepLinkOnLoad()) {

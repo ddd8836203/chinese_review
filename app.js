@@ -3057,6 +3057,7 @@ function renderPrintSetupView(initialTab = null, targetLessonId = null) {
       btn.onclick = () => {
         const nextTab = btn.getAttribute('data-print-tab');
         if (nextTab && nextTab !== state.printTab) {
+          if (window.ChineseStudyGuideTTS) window.ChineseStudyGuideTTS.stop();
           renderPrintSetupView(nextTab, nextTab === 'study_guide' ? state.studyGuideTargetLesson : null);
         }
       };
@@ -3792,11 +3793,11 @@ window.addEventListener('DOMContentLoaded', () => {
   updateNavUserUI();
   updateNavBadge();
 
-  document.getElementById('nav-home').onclick = () => renderDashboardView();
+  document.getElementById('nav-home').onclick = () => { if (window.ChineseStudyGuideTTS) window.ChineseStudyGuideTTS.stop(); renderDashboardView(); };
   document.getElementById('nav-user').onclick = () => openUserModal();
-  document.getElementById('nav-errors').onclick = () => renderErrorBookView(null, null);
+  document.getElementById('nav-errors').onclick = () => { if (window.ChineseStudyGuideTTS) window.ChineseStudyGuideTTS.stop(); renderErrorBookView(null, null); };
   document.getElementById('nav-print').onclick = () => renderPrintSetupView('exam');
-  document.getElementById('nav-export').onclick = () => renderExportView();
+  document.getElementById('nav-export').onclick = () => { if (window.ChineseStudyGuideTTS) window.ChineseStudyGuideTTS.stop(); renderExportView(); };
 
   if (!checkDeepLinkOnLoad()) {
     renderDashboardView();

@@ -79,6 +79,18 @@
     `;
   }
 
+  function buildCardToolbarHtml(card) {
+    return `
+      <div class="sg-card-toolbar no-print" data-sg-toolbar="${card.id}">
+        <span class="sg-card-toolbar-label">🎧 ${card.badge} 語音導讀</span>
+        <div class="sg-card-toolbar-btns">
+          <button type="button" class="sg-mini-btn sg-tts-launch-btn" data-sg-tts-play="${card.id}" data-sg-tts-m="follow">📖 逐段跟讀</button>
+          <button type="button" class="sg-mini-btn sg-tts-launch-btn is-podcast" data-sg-tts-play="${card.id}" data-sg-tts-m="podcast">🎙️ 老師講重點＆成語</button>
+        </div>
+      </div>
+    `;
+  }
+
   function buildPagesHtml(config) {
     const cfg = Object.assign({}, state, config || {});
     const cards = getCards();
@@ -87,6 +99,8 @@
 
     const sheets = [];
     chosen.forEach(card => {
+      // 工具列置於 .sg-page 外部上方（no-print），絕不佔用 A4 297mm 高度
+      sheets.push(buildCardToolbarHtml(card));
       if (cfg.mode === 'duplex') {
         // 正看背考挖空雙面：正面彩版 → 正面挖空 → 背面彩版 → 背面挖空
         sheets.push(buildSingleSideHtml(card, 'front', { mode: 'full', userName: cfg.userName }));
@@ -146,13 +160,52 @@
     stage.innerHTML = buildPagesHtml(state);
     updateSummaryAndQuizBtn(rootEl);
 
-    // 綁定網頁互動遮罩背誦：點擊單顆 .sg-kw 翻開 / 蓋回
+    // 注入每個 [data-tts-block] 小節的精巧點讀鈕（no-print，絕不佔列印版面）
+    stage.querySelectorAll('.sg-page').forEach(pageEl => {
+      const cardId = pageEl.getAttribute('data-card-id');
+      pageEl.querySelectorAll('[data-tts-block]').forEach(blkEl => {
+        const blockId = blkEl.getAttribute('data-tts-block');
+        const headEl = blkEl.querySelector('.sg-sec-head, .sg-star-head');
+        if (!headEl || headEl.querySelector('.sg-tts-block-btn')) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'sg-tts-block-btn no-print';
+        btn.setAttribute('data-sg-tts-block-btn', blockId);
+        btn.title = '從這一段開始朗讀';
+        btn.textContent = '🔊';
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          if (global.ChineseStudyGuideTTS) {
+            global.ChineseStudyGuideTTS.playBlock(cardId, blockId);
+          }
+        });
+        headEl.appendChild(btn);
+      });
+    });
+
+    // 綁定每張卡片外置語音導讀條
+    stage.querySelectorAll('[data-sg-tts-play]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cid = btn.getAttribute('data-sg-tts-play');
+        const m = btn.getAttribute('data-sg-tts-m') || 'follow';
+        if (global.ChineseStudyGuideTTS) {
+          global.ChineseStudyGuideTTS.playCard(cid, m, 0);
+        }
+      });
+    });
+
+    // 綁定網頁互動遮罩背誦：點擊單顆 .sg-kw 翻開 / 蓋回（stopPropagation 防誤觸點讀）
     stage.querySelectorAll('.sg-kw').forEach(el => {
-      el.addEventListener('click', () => {
+      el.addEventListener('click', e => {
         if (!state.maskMode || state.mode !== 'full') return;
+        e.stopPropagation();
         el.classList.toggle('is-revealed');
       });
     });
+
+    if (global.ChineseStudyGuideTTS && typeof global.ChineseStudyGuideTTS.syncActiveHighlight === 'function') {
+      global.ChineseStudyGuideTTS.syncActiveHighlight();
+    }
   }
 
   function mount(container, opts) {
@@ -238,6 +291,14 @@
           </div>
 
           <div class="sg-summary-line" id="sg-summary-line"></div>
+
+          <div class="sg-field sg-panel-tts-field">
+            <span class="sg-field-label">🎧 語音導讀（目前首張卡）：</span>
+            <div class="sg-seg-grid">
+              <button type="button" class="sg-seg-btn" id="sg-panel-tts-follow">📖 逐段跟讀</button>
+              <button type="button" class="sg-seg-btn" id="sg-panel-tts-podcast">🎙️ 老師講成語</button>
+            </div>
+          </div>
 
           <div class="sg-actions">
             <button type="button" class="btn btn-primary" id="sg-btn-print">🖨️ 列印重點自修卡</button>
@@ -342,7 +403,23 @@
       window.print();
     };
 
+    const panelFollow = container.querySelector('#sg-panel-tts-follow');
+    if (panelFollow) {
+      panelFollow.onclick = () => {
+        const cid = state.selectedIds[0] || DEFAULT_IDS[0];
+        if (global.ChineseStudyGuideTTS) global.ChineseStudyGuideTTS.playCard(cid, 'follow', 0);
+      };
+    }
+    const panelPod = container.querySelector('#sg-panel-tts-podcast');
+    if (panelPod) {
+      panelPod.onclick = () => {
+        const cid = state.selectedIds[0] || DEFAULT_IDS[0];
+        if (global.ChineseStudyGuideTTS) global.ChineseStudyGuideTTS.playCard(cid, 'podcast', 0);
+      };
+    }
+
     container.querySelector('#sg-btn-start-quiz').onclick = () => {
+      if (global.ChineseStudyGuideTTS) global.ChineseStudyGuideTTS.stop();
       const lid = getSingleQuizTargetLesson();
       if (lid && callbacks.onStartQuiz) {
         callbacks.onStartQuiz(lid);
@@ -350,6 +427,7 @@
     };
 
     container.querySelector('#sg-btn-back').onclick = () => {
+      if (global.ChineseStudyGuideTTS) global.ChineseStudyGuideTTS.stop();
       if (callbacks.onBack) callbacks.onBack();
     };
 

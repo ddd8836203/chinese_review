@@ -34,6 +34,7 @@ const state = {
   currentTopicId: null,
   quizQuestions: [],
   quizIndex: 0,
+  boardSortMode: (window.BoardSortCore ? BoardSortCore.loadMode('g6_chinese_board_sort', 'id') : 'id'),
   resumeTargetIdx: null,
   answers: {},          // qId -> { result: 'ok'|'slow'|'bad', selectedOptionText, pendingOptIdx, revealed, wrongBlanks: [] }
   groupRevealed: {},    // passageId -> boolean
@@ -512,6 +513,21 @@ function orderPassageGroupsInPool(pool) {
   return ordered;
 }
 
+function getBoardSortOpts() {
+  const cc = getCorrectCounts();
+  const ec = getErrorCounts();
+  const slowSet = new Set(getSlowIds());
+  return {
+    getStats: q => ({
+      ok: cc[q.id] || 0,
+      err: ec[q.id] || 0,
+      slow: slowSet.has(q.id) ? 1 : 0
+    }),
+    getId: q => q.id,
+    getGroupKey: q => q.passageId || null
+  };
+}
+
 function getActivePassageGroup(questions, idx) {
   const q = questions[idx];
   if (!q) return { startIdx: idx, endIdx: idx, items: [], isGroup: false, passage: null, passageKind: '' };
@@ -565,8 +581,9 @@ function expandPassageGroupInSession(passageId) {
   });
   if (!inserted) filtered.push(...fullGroup);
 
-  state.quizQuestions = filtered;
-  state.quizIndex = filtered.findIndex(x => x.passageId === passageId);
+  const nextList = window.BoardSortCore ? BoardSortCore.attachOrigNo(filtered) : filtered;
+  state.quizQuestions = nextList;
+  state.quizIndex = nextList.findIndex(x => x.passageId === passageId);
   state.groupRevealed[passageId] = false;
   state.passageCollapsed = false;
   renderQuizQuestion();
@@ -1444,6 +1461,10 @@ function startQuiz(mode, unitId = null, schoolFilter = null) {
   }
 
   pool = orderPassageGroupsInPool(pool);
+  if (window.BoardSortCore) {
+    pool = BoardSortCore.attachOrigNo(pool, { force: true });
+    pool = BoardSortCore.sortItems(pool, state.boardSortMode, getBoardSortOpts());
+  }
 
   state.quizMode = mode;
   state.currentUnitId = nextUnitId;
@@ -1466,7 +1487,7 @@ function startQuiz(mode, unitId = null, schoolFilter = null) {
       ? `TOPIC_${unitId}_${unitId === 'IDM' ? state.idiomSubFilter : 'ALL'}`
       : null;
   const saved = progKey ? progMap[progKey] : null;
-  state.resumeTargetIdx = (saved && saved.index > 0 && saved.index < pool.length) ? saved.index : null;
+  state.resumeTargetIdx = (state.boardSortMode === 'id' && saved && saved.index > 0 && saved.index < pool.length) ? saved.index : null;
 
   pool.forEach(q => {
     if (q.type === 'mcq' && Array.isArray(q.options)) {
@@ -1787,9 +1808,9 @@ function renderQuizQuestion() {
   if (state.quizMode === 'unit' && state.currentUnitId) {
     const curSch = isExamUnitId(state.currentUnitId) ? getSelectedSchool(state.currentUnitId) : 'ALL';
     const saveKey = curSch !== 'ALL' ? `${state.currentUnitId}_${curSch}` : state.currentUnitId;
-    saveUnitProgress(saveKey, group.startIdx);
+    if (state.boardSortMode === 'id') saveUnitProgress(saveKey, group.startIdx);
   } else if (state.quizMode === 'topic' && state.currentTopicId) {
-    saveUnitProgress(`TOPIC_${state.currentTopicId}_${state.currentTopicId === 'IDM' ? state.idiomSubFilter : 'ALL'}`, group.startIdx);
+    if (state.boardSortMode === 'id') saveUnitProgress(`TOPIC_${state.currentTopicId}_${state.currentTopicId === 'IDM' ? state.idiomSubFilter : 'ALL'}`, group.startIdx);
   }
 
   // 記錄本題（或題組各子題）開始思考時間戳
@@ -1874,6 +1895,7 @@ function renderQuizQuestion() {
   const drawerBtnsHtml = state.quizQuestions.map((item, i) => {
     const a = state.answers[item.id];
     const curCls = (i >= group.startIdx && i <= group.endIdx) ? 'current' : '';
+    const origNo = item._origNo || (i + 1);
 
     const errCnt = ecMap[item.id] || 0;
     const okCnt = ccMap[item.id] || 0;
@@ -1891,10 +1913,10 @@ function renderQuizQuestion() {
     }
 
     return `
-      <button type="button" class="drawer-q-btn ${heatCls} ${curCls}" data-jump-idx="${i}" title="第 ${i + 1} 題：答對 ${okCnt} 次 · 答錯 ${errCnt} 次 (淨錯 ${netErr})">
+      <button type="button" class="drawer-q-btn ${heatCls} ${curCls}" data-jump-idx="${i}" title="第 ${origNo} 題${origNo !== i + 1 ? `（目前排第 ${i + 1}）` : ''}：答對 ${okCnt} 次 · 答錯 ${errCnt} 次 (淨錯 ${netErr})">
         ${okCnt > 0 ? `<span class="q-badge-ok">${okCnt}</span>` : ''}
         ${errCnt > 0 ? `<span class="q-badge-bad">${errCnt}</span>` : ''}
-        <span class="q-num-center">${i + 1}</span>
+        <span class="q-num-center">${origNo}</span>
       </button>
     `;
   }).join('');
@@ -2142,6 +2164,7 @@ function renderQuizQuestion() {
           </div>
           <button type="button" class="btn-close-drawer" id="btn-close-drawer">✕</button>
         </div>
+        ${window.BoardSortCore ? BoardSortCore.renderToolbarHtml(state.boardSortMode) : ''}
         <div class="drawer-q-grid">${drawerBtnsHtml}</div>
       </div>
 
@@ -2250,6 +2273,25 @@ function renderQuizQuestion() {
       renderQuizQuestion();
     };
   });
+
+  const gridDrawer = document.getElementById('quiz-grid-drawer');
+  if (gridDrawer && window.BoardSortCore) {
+    BoardSortCore.bindToolbar(gridDrawer, (mode) => {
+      const curQ = state.quizQuestions[state.quizIndex];
+      const curId = curQ ? curQ.id : null;
+      state.boardSortMode = mode;
+      BoardSortCore.saveMode('g6_chinese_board_sort', mode);
+      if (mode !== 'id') state.resumeTargetIdx = null;
+      const res = BoardSortCore.reorderAndTrack(state.quizQuestions, mode, curId, getBoardSortOpts());
+      state.quizQuestions = res.list;
+      const newGroup = getActivePassageGroup(state.quizQuestions, res.newIndex);
+      state.quizIndex = newGroup.isGroup ? newGroup.startIdx : res.newIndex;
+      renderQuizQuestion();
+      const reopenedDrawer = document.getElementById('quiz-grid-drawer');
+      if (reopenedDrawer) reopenedDrawer.style.display = 'block';
+      showToast(BoardSortCore.getModeToast(mode));
+    });
+  }
 
   // 綁定續考跳轉
   const resumeBtn = document.getElementById('btn-resume-jump');
@@ -2870,7 +2912,7 @@ function renderErrorBookView(filterUnit = null, filterTopic = null) {
       const qId = btn.getAttribute('data-retry-q');
       const q = bank.find(x => x.id === qId);
       if (q) {
-        state.quizQuestions = [q];
+        state.quizQuestions = window.BoardSortCore ? BoardSortCore.attachOrigNo([q], { force: true }) : [q];
         state.quizIndex = 0;
         state.quizMode = 'error_book';
         state.currentUnitId = q.lessonId;
@@ -3738,8 +3780,12 @@ function checkDeepLinkOnLoad() {
   }
 
   if (resolved.items && resolved.items.length > 0) {
-    const matched = orderPassageGroupsInPool(resolved.items);
+    let matched = orderPassageGroupsInPool(resolved.items);
     if (matched.length > 0) {
+      if (window.BoardSortCore) {
+        matched = BoardSortCore.attachOrigNo(matched, { force: true });
+        matched = BoardSortCore.sortItems(matched, state.boardSortMode, getBoardSortOpts());
+      }
       window.history.replaceState({}, document.title, window.location.pathname);
       const isErrMode = resolved.modeParam === 'error_book';
       state.quizTitle = isErrMode

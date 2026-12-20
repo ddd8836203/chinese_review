@@ -9,6 +9,22 @@
   'use strict';
 
   const DEFAULT_IDS = ['sg-l7', 'sg-l8', 'sg-l9', 'sg-l10', 'sg-l11', 'sg-l12', 'sg-b1'];
+  const PANEL_COLLAPSED_KEY = 'g6_chinese_sg_panel_collapsed';
+
+  function loadInitialCollapsed() {
+    try {
+      const saved = localStorage.getItem(PANEL_COLLAPSED_KEY);
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+    } catch (_) {}
+    return typeof window !== 'undefined' && window.innerWidth <= 1024;
+  }
+
+  function savePanelCollapsed(flag) {
+    try {
+      localStorage.setItem(PANEL_COLLAPSED_KEY, flag ? '1' : '0');
+    } catch (_) {}
+  }
 
   const state = {
     selectedIds: [...DEFAULT_IDS],
@@ -17,6 +33,7 @@
     colorMode: 'color', // 'color' | 'mono'
     maskMode: false,
     screenFlow: false, // 手機預設自動流式閱讀
+    panelCollapsed: loadInitialCollapsed(),
     userName: 'Rex'
   };
 
@@ -226,6 +243,15 @@
     }
 
     const cards = getCards();
+    const isAllSelected = state.selectedIds.length === cards.length;
+    const quickPillsHtml = [
+      `<button type="button" class="sg-quick-pill ${isAllSelected ? 'on' : ''}" data-sg-quick-id="ALL">全部</button>`,
+      ...cards.map(c => {
+        const isSingle = state.selectedIds.length === 1 && state.selectedIds[0] === c.id;
+        return `<button type="button" class="sg-quick-pill ${isSingle ? 'on' : ''}" data-sg-quick-id="${c.id}">${c.badge}</button>`;
+      })
+    ].join('');
+
     const checklistHtml = cards.map(c => {
       const checked = state.selectedIds.includes(c.id) ? 'checked' : '';
       return `
@@ -238,9 +264,12 @@
     }).join('');
 
     container.innerHTML = `
-      <div class="sg-layout">
+      <div class="sg-layout ${state.panelCollapsed ? 'is-panel-collapsed' : ''}" id="sg-layout">
         <aside class="sg-panel no-print">
-          <h3>📚 期末重點自修卡</h3>
+          <div class="sg-panel-head">
+            <h3>📚 期末重點自修卡</h3>
+            <button type="button" class="sg-mini-btn sg-collapse-btn" id="sg-panel-collapse" title="收合左側欄，釋放更多閱讀空間">◀ 收合</button>
+          </div>
 
           <div class="sg-field">
             <div class="sg-field-head">
@@ -307,16 +336,85 @@
           </div>
         </aside>
 
-        <div class="sg-preview-stage" id="sg-preview-stage"></div>
+        <div class="sg-stage-col">
+          <div class="sg-collapsed-bar no-print" id="sg-collapsed-bar">
+            <button type="button" class="sg-expand-btn" id="sg-panel-expand">☰ 展開課次與列印設定</button>
+            <div class="sg-quick-pills" aria-label="快速切換課次">${quickPillsHtml}</div>
+            <div class="sg-collapsed-actions">
+              <button type="button" class="sg-mini-btn sg-quick-mask-btn ${state.maskMode && state.mode === 'full' ? 'on' : ''}" id="sg-quick-mask">🫣 遮罩</button>
+              <button type="button" class="sg-mini-btn sg-quick-print-btn" id="sg-quick-print">🖨️ 列印</button>
+            </div>
+          </div>
+          <div class="sg-preview-stage" id="sg-preview-stage"></div>
+        </div>
       </div>
     `;
+
+    // 同步左側勾選與收合後快捷膠囊
+    const syncQuickBar = () => {
+      const allOn = state.selectedIds.length === cards.length;
+      container.querySelectorAll('[data-sg-quick-id]').forEach(btn => {
+        const qid = btn.getAttribute('data-sg-quick-id');
+        if (qid === 'ALL') btn.classList.toggle('on', allOn);
+        else btn.classList.toggle('on', state.selectedIds.length === 1 && state.selectedIds[0] === qid);
+      });
+      const qMaskBtn = container.querySelector('#sg-quick-mask');
+      if (qMaskBtn) qMaskBtn.classList.toggle('on', !!(state.maskMode && state.mode === 'full'));
+    };
+
+    const setPanelCollapsed = flag => {
+      state.panelCollapsed = !!flag;
+      savePanelCollapsed(state.panelCollapsed);
+      const layoutEl = container.querySelector('#sg-layout');
+      if (layoutEl) layoutEl.classList.toggle('is-panel-collapsed', state.panelCollapsed);
+    };
+
+    const collapseBtn = container.querySelector('#sg-panel-collapse');
+    if (collapseBtn) collapseBtn.onclick = () => setPanelCollapsed(true);
+    const expandBtn = container.querySelector('#sg-panel-expand');
+    if (expandBtn) expandBtn.onclick = () => setPanelCollapsed(false);
 
     // 綁定勾選
     const syncChecks = () => {
       container.querySelectorAll('[data-sg-chk]').forEach(chk => {
         chk.checked = state.selectedIds.includes(chk.value);
       });
+      syncQuickBar();
     };
+
+    container.querySelectorAll('[data-sg-quick-id]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const qid = btn.getAttribute('data-sg-quick-id');
+        if (qid === 'ALL') state.selectedIds = [...DEFAULT_IDS];
+        else state.selectedIds = [qid];
+        syncChecks();
+        renderPreview(container);
+      });
+    });
+
+    const quickMaskBtn = container.querySelector('#sg-quick-mask');
+    if (quickMaskBtn) {
+      quickMaskBtn.onclick = () => {
+        const maskChk = container.querySelector('#sg-toggle-mask');
+        state.maskMode = !state.maskMode;
+        if (maskChk) maskChk.checked = state.maskMode;
+        if (state.maskMode && state.mode !== 'full') {
+          state.mode = 'full';
+          container.querySelectorAll('[data-sg-mode]').forEach(b => {
+            b.classList.toggle('on', b.getAttribute('data-sg-mode') === 'full');
+          });
+          const tip = container.querySelector('#sg-redmask-tip');
+          if (tip) tip.style.display = 'none';
+        }
+        const bar = container.querySelector('#sg-mask-bar');
+        if (bar) bar.style.display = (state.maskMode && state.mode === 'full') ? 'flex' : 'none';
+        syncQuickBar();
+        renderPreview(container);
+      };
+    }
+
+    const quickPrintBtn = container.querySelector('#sg-quick-print');
+    if (quickPrintBtn) quickPrintBtn.onclick = () => window.print();
 
     container.querySelectorAll('[data-sg-chk]').forEach(chk => {
       chk.addEventListener('change', () => {
@@ -330,6 +428,7 @@
           state.selectedIds = [id];
           chk.checked = true;
         }
+        syncQuickBar();
         renderPreview(container);
       });
     });
@@ -356,6 +455,7 @@
         if (tip) tip.style.display = state.mode === 'redmask' ? 'block' : 'none';
         const bar = container.querySelector('#sg-mask-bar');
         if (bar) bar.style.display = (state.maskMode && state.mode === 'full') ? 'flex' : 'none';
+        syncQuickBar();
         renderPreview(container);
       };
     });
@@ -383,6 +483,7 @@
       }
       const bar = container.querySelector('#sg-mask-bar');
       if (bar) bar.style.display = (state.maskMode && state.mode === 'full') ? 'flex' : 'none';
+      syncQuickBar();
       renderPreview(container);
     };
 

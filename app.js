@@ -3786,6 +3786,9 @@ window.addEventListener('DOMContentLoaded', () => {
       onChange: ({ scale }) => {
         state.fontScale = scale >= 1.25 ? 'lg' : 'normal';
         syncInlineFontBtn();
+        if (window.ChineseStudyGuide && typeof window.ChineseStudyGuide.syncExternalFontScale === 'function') {
+          window.ChineseStudyGuide.syncExternalFontScale(scale);
+        }
       }
     });
   }

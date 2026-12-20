@@ -10,6 +10,8 @@
 
   const DEFAULT_IDS = ['sg-l7', 'sg-l8', 'sg-l9', 'sg-l10', 'sg-l11', 'sg-l12', 'sg-b1'];
   const PANEL_COLLAPSED_KEY = 'g6_chinese_sg_panel_collapsed';
+  const SG_FONT_SCALE_KEY = 'g6_chinese_sg_font_scale';
+  const SG_FONT_SCALES = [0.9, 1.0, 1.15, 1.3, 1.45, 1.65, 1.85];
 
   function loadInitialCollapsed() {
     try {
@@ -26,16 +28,52 @@
     } catch (_) {}
   }
 
+  function closestFontScale(num) {
+    let best = SG_FONT_SCALES[1];
+    let diff = Math.abs(best - num);
+    for (const s of SG_FONT_SCALES) {
+      const d = Math.abs(s - num);
+      if (d < diff) {
+        best = s;
+        diff = d;
+      }
+    }
+    return best;
+  }
+
+  function loadInitialFontScale() {
+    try {
+      const saved = parseFloat(localStorage.getItem(SG_FONT_SCALE_KEY));
+      if (Number.isFinite(saved) && saved >= 0.8 && saved <= 2.0) return closestFontScale(saved);
+    } catch (_) {}
+    try {
+      if (typeof document !== 'undefined' && typeof getComputedStyle === 'function') {
+        const rootVar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--font-scale'));
+        if (Number.isFinite(rootVar) && rootVar >= 0.8 && rootVar <= 2.0) return closestFontScale(rootVar);
+      }
+    } catch (_) {}
+    return 1.0;
+  }
+
+  function saveFontScale(scale) {
+    try {
+      localStorage.setItem(SG_FONT_SCALE_KEY, String(scale));
+    } catch (_) {}
+  }
+
   const state = {
     selectedIds: [...DEFAULT_IDS],
     mode: 'full', // 'full' | 'quiz' | 'redmask' | 'duplex'
     showStars: true,
     colorMode: 'color', // 'color' | 'mono'
     maskMode: false,
-    screenFlow: false, // 手機預設自動流式閱讀
+    screenFlow: true, // 全裝置預設開啟螢幕舒適大字閱讀（列印仍為嚴格 A4）
     panelCollapsed: loadInitialCollapsed(),
+    fontScale: loadInitialFontScale(),
     userName: 'Rex'
   };
+
+  let mountedRootEl = null;
 
   let callbacks = {
     onBack: null,
@@ -137,7 +175,8 @@
     if (cfg.maskMode && cfg.mode === 'full') classes.push('sg-mask-on');
     if (cfg.screenFlow) classes.push('sg-screen-flow');
 
-    return `<div class="${classes.join(' ')}">${sheets.join('')}</div>`;
+    const scalePct = Math.round((cfg.fontScale || 1) * 100);
+    return `<div class="${classes.join(' ')}" style="--sg-font-scale:${cfg.fontScale || 1};" data-sg-scale="${scalePct}">${sheets.join('')}</div>`;
   }
 
   function calcTotalSides() {
@@ -227,6 +266,7 @@
 
   function mount(container, opts) {
     if (!container) return;
+    mountedRootEl = container;
     const options = opts || {};
     if (options.userName) state.userName = options.userName;
     callbacks.onBack = typeof options.onBack === 'function' ? options.onBack : null;
@@ -235,11 +275,6 @@
     if (options.targetLessonId) {
       const cid = findCardIdByLesson(options.targetLessonId);
       if (cid) state.selectedIds = [cid];
-    }
-
-    // 手機小螢幕自動開啟流式閱讀，桌機預設 A4 紙卡預覽
-    if (typeof window !== 'undefined' && window.innerWidth <= 960 && options.preserveFlow !== true) {
-      state.screenFlow = true;
     }
 
     const cards = getCards();
@@ -309,9 +344,17 @@
               <input type="checkbox" id="sg-toggle-mask" ${state.maskMode ? 'checked' : ''}>
               <span>🫣 網頁遮罩背誦（點擊關鍵字揭曉）</span>
             </label>
+            <div class="sg-panel-font-row">
+              <span style="font-size:12.5px;font-weight:700;color:#1e293b;">🔠 閱讀字體大小</span>
+              <div class="sg-font-ctrl" aria-label="重點卡字體大小">
+                <button type="button" class="sg-font-btn" data-sg-font-step="-1" title="縮小字體">A-</button>
+                <button type="button" class="sg-font-btn sg-font-val" data-sg-font-reset title="重設回 100%">${Math.round(state.fontScale * 100)}%</button>
+                <button type="button" class="sg-font-btn" data-sg-font-step="1" title="放大字體">A+</button>
+              </div>
+            </div>
             <label class="sg-toggle-row">
               <input type="checkbox" id="sg-toggle-flow" ${state.screenFlow ? 'checked' : ''}>
-              <span>📱 適合螢幕流式閱讀（列印仍為 A4）</span>
+              <span>📱 適合螢幕大字閱讀（取消可看 A4 分頁）</span>
             </label>
             <div class="sg-mask-bar" id="sg-mask-bar" style="display:${state.maskMode && state.mode === 'full' ? 'flex' : 'none'};">
               <button type="button" class="sg-mini-btn" id="sg-mask-hide-all">全部遮住</button>
@@ -341,6 +384,11 @@
             <button type="button" class="sg-expand-btn" id="sg-panel-expand">☰ 展開課次與列印設定</button>
             <div class="sg-quick-pills" aria-label="快速切換課次">${quickPillsHtml}</div>
             <div class="sg-collapsed-actions">
+              <div class="sg-font-ctrl" aria-label="快速調整重點卡字體大小">
+                <button type="button" class="sg-font-btn" data-sg-font-step="-1" title="縮小字體">A-</button>
+                <button type="button" class="sg-font-btn sg-font-val" data-sg-font-reset title="重設回 100%">${Math.round(state.fontScale * 100)}%</button>
+                <button type="button" class="sg-font-btn" data-sg-font-step="1" title="放大字體">A+</button>
+              </div>
               <button type="button" class="sg-mini-btn sg-quick-mask-btn ${state.maskMode && state.mode === 'full' ? 'on' : ''}" id="sg-quick-mask">🫣 遮罩</button>
               <button type="button" class="sg-mini-btn sg-quick-print-btn" id="sg-quick-print">🖨️ 列印</button>
             </div>
@@ -415,6 +463,46 @@
 
     const quickPrintBtn = container.querySelector('#sg-quick-print');
     if (quickPrintBtn) quickPrintBtn.onclick = () => window.print();
+
+    const syncFontUI = () => {
+      const pct = Math.round(state.fontScale * 100) + '%';
+      const idx = SG_FONT_SCALES.indexOf(closestFontScale(state.fontScale));
+      container.querySelectorAll('[data-sg-font-reset]').forEach(el => { el.textContent = pct; });
+      container.querySelectorAll('[data-sg-font-step="-1"]').forEach(el => { el.disabled = idx <= 0; });
+      container.querySelectorAll('[data-sg-font-step="1"]').forEach(el => { el.disabled = idx >= SG_FONT_SCALES.length - 1; });
+      const wrap = container.querySelector('.sg-pages-wrap');
+      if (wrap) {
+        wrap.style.setProperty('--sg-font-scale', String(state.fontScale));
+        wrap.dataset.sgScale = String(Math.round(state.fontScale * 100));
+        wrap.classList.toggle('sg-screen-flow', !!state.screenFlow);
+      }
+      const flowChk = container.querySelector('#sg-toggle-flow');
+      if (flowChk) flowChk.checked = !!state.screenFlow;
+    };
+
+    container.querySelectorAll('[data-sg-font-step]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const delta = parseInt(btn.getAttribute('data-sg-font-step'), 10) || 0;
+        const curIdx = SG_FONT_SCALES.indexOf(closestFontScale(state.fontScale));
+        const nextIdx = Math.max(0, Math.min(SG_FONT_SCALES.length - 1, curIdx + delta));
+        state.fontScale = SG_FONT_SCALES[nextIdx];
+        saveFontScale(state.fontScale);
+        // 調整字體時自動開啟螢幕舒適大字閱讀，確保變化立刻可見
+        state.screenFlow = true;
+        syncFontUI();
+      });
+    });
+
+    container.querySelectorAll('[data-sg-font-reset]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.fontScale = 1.0;
+        saveFontScale(1.0);
+        state.screenFlow = true;
+        syncFontUI();
+      });
+    });
+
+    syncFontUI();
 
     container.querySelectorAll('[data-sg-chk]').forEach(chk => {
       chk.addEventListener('change', () => {
@@ -540,6 +628,29 @@
     if (cid) state.selectedIds = [cid];
   }
 
+  function syncExternalFontScale(scale) {
+    const num = Number(scale);
+    if (!Number.isFinite(num) || num <= 0) return;
+    state.fontScale = closestFontScale(num);
+    saveFontScale(state.fontScale);
+    if (!mountedRootEl || !document.body.contains(mountedRootEl)) return;
+    // Topbar 切換字級時同步切回螢幕大字閱讀，避免鎖在 A4 固定尺寸無反應
+    state.screenFlow = true;
+    const pct = Math.round(state.fontScale * 100) + '%';
+    const idx = SG_FONT_SCALES.indexOf(state.fontScale);
+    mountedRootEl.querySelectorAll('[data-sg-font-reset]').forEach(el => { el.textContent = pct; });
+    mountedRootEl.querySelectorAll('[data-sg-font-step="-1"]').forEach(el => { el.disabled = idx <= 0; });
+    mountedRootEl.querySelectorAll('[data-sg-font-step="1"]').forEach(el => { el.disabled = idx >= SG_FONT_SCALES.length - 1; });
+    const wrap = mountedRootEl.querySelector('.sg-pages-wrap');
+    if (wrap) {
+      wrap.style.setProperty('--sg-font-scale', String(state.fontScale));
+      wrap.dataset.sgScale = String(Math.round(state.fontScale * 100));
+      wrap.classList.add('sg-screen-flow');
+    }
+    const flowChk = mountedRootEl.querySelector('#sg-toggle-flow');
+    if (flowChk) flowChk.checked = true;
+  }
+
   function getState() {
     return Object.assign({}, state, { selectedIds: [...state.selectedIds] });
   }
@@ -548,6 +659,7 @@
     mount,
     buildPagesHtml,
     openCard,
+    syncExternalFontScale,
     getState
   };
 })(typeof window !== 'undefined' ? window : globalThis);

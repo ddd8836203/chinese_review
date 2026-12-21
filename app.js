@@ -35,6 +35,7 @@ const state = {
   quizQuestions: [],
   quizIndex: 0,
   boardSortMode: (window.BoardSortCore ? BoardSortCore.loadMode('g6_chinese_board_sort', 'id') : 'id'),
+  quizPreserveOrder: false,
   resumeTargetIdx: null,
   answers: {},          // qId -> { result: 'ok'|'slow'|'bad', selectedOptionText, pendingOptIdx, revealed, wrongBlanks: [] }
   groupRevealed: {},    // passageId -> boolean
@@ -1467,6 +1468,7 @@ function startQuiz(mode, unitId = null, schoolFilter = null) {
   }
 
   state.quizMode = mode;
+  state.quizPreserveOrder = false;
   state.currentUnitId = nextUnitId;
   state.currentTopicId = nextTopicId;
   state.quizQuestions = pool;
@@ -2164,7 +2166,9 @@ function renderQuizQuestion() {
           </div>
           <button type="button" class="btn-close-drawer" id="btn-close-drawer">✕</button>
         </div>
-        ${window.BoardSortCore ? BoardSortCore.renderToolbarHtml(state.boardSortMode) : ''}
+        ${state.quizPreserveOrder
+          ? '<div class="bsc-locked-note">📌 掃碼對答案模式：已鎖定紙本原題號順序</div>'
+          : (window.BoardSortCore ? BoardSortCore.renderToolbarHtml(state.boardSortMode) : '')}
         <div class="drawer-q-grid">${drawerBtnsHtml}</div>
       </div>
 
@@ -2275,7 +2279,7 @@ function renderQuizQuestion() {
   });
 
   const gridDrawer = document.getElementById('quiz-grid-drawer');
-  if (gridDrawer && window.BoardSortCore) {
+  if (gridDrawer && window.BoardSortCore && !state.quizPreserveOrder) {
     BoardSortCore.bindToolbar(gridDrawer, (mode) => {
       const curQ = state.quizQuestions[state.quizIndex];
       const curId = curQ ? curQ.id : null;
@@ -2915,6 +2919,7 @@ function renderErrorBookView(filterUnit = null, filterTopic = null) {
         state.quizQuestions = window.BoardSortCore ? BoardSortCore.attachOrigNo([q], { force: true }) : [q];
         state.quizIndex = 0;
         state.quizMode = 'error_book';
+        state.quizPreserveOrder = false;
         state.currentUnitId = q.lessonId;
         state.currentTopicId = null;
         state.quizTitle = `🎯 單題重練 · ${q.category || ''}`;
@@ -2957,6 +2962,12 @@ const PRINT_BAND_DEFS = [
   { id: 'easy', label: '🟢 基礎 ★1-2' },
   { id: 'mid', label: '🟡 中等 ★3' },
   { id: 'hard', label: '🔴 進階 ★4-5' },
+];
+
+const PRINT_SECTION_DEFS = [
+  { id: 'handwriting', title: '國字與注音', match: q => !q.passageId && q.type === 'handwriting' },
+  { id: 'mcq', title: '綜合選擇題', match: q => !q.passageId && (!q.type || q.type === 'mcq') },
+  { id: 'passage', title: '閱讀測驗與題組', match: q => !!q.passageId }
 ];
 
 function getPrintBand(q) {
@@ -3425,11 +3436,11 @@ function renderPaperSheet() {
     return;
   }
 
-  let selected = [];
+  let rawSelected = [];
   if (Array.isArray(state.printSelectionIds) && state.printSelectionIds.length > 0) {
-    selected = state.printSelectionIds.map(id => pool.find(q => q.id === id)).filter(Boolean);
+    rawSelected = state.printSelectionIds.map(id => pool.find(q => q.id === id)).filter(Boolean);
   }
-  if (selected.length === 0) {
+  if (rawSelected.length === 0) {
     // 方案 5：以 passageId 為原子單位打包抽題，確保閱讀／選項庫題組整組出現不拆散
     const groupMap = new Map();
     const buckets = [];
@@ -3459,11 +3470,27 @@ function renderPaperSheet() {
         if (totalPicked >= limit) break;
       }
     }
-    const hwBuckets = pickedBuckets.filter(b => b[0] && b[0].type === 'handwriting');
-    const mcqBuckets = pickedBuckets.filter(b => b[0] && b[0].type !== 'handwriting');
-    selected = [...hwBuckets.flat(), ...mcqBuckets.flat()];
-    state.printSelectionIds = selected.map(q => q.id);
+    rawSelected = pickedBuckets.flat();
   }
+
+  const passageOrdered = orderPassageGroupsInPool(rawSelected);
+  const grouped = (window.PrintQRCore && typeof window.PrintQRCore.groupAndOrderForPrint === 'function')
+    ? window.PrintQRCore.groupAndOrderForPrint(passageOrdered, PRINT_SECTION_DEFS)
+    : {
+        ordered: passageOrdered,
+        sections: [{
+          id: 'all',
+          title: '測驗題目',
+          chineseNo: '一',
+          items: passageOrdered.map((item, idx) => ({ item, qNo: idx + 1 })),
+          startNo: 1,
+          endNo: passageOrdered.length,
+          count: passageOrdered.length
+        }]
+      };
+  const selected = grouped.ordered;
+  const sections = grouped.sections;
+  state.printSelectionIds = selected.map(q => q.id);
 
   const isParentMode = (state.printConfig.printMode || 'student') === 'parent';
   const DEFAULT_PUBLIC_APP_URL = 'https://ddd8836203.github.io/chinese_review/';
@@ -3524,7 +3551,7 @@ function renderPaperSheet() {
   };
 
   const printedPassages = new Set();
-  const questionsHtml = selected.map((q, idx) => {
+  const renderPaperQuestionHtml = (q, qNo) => {
     const pObj = getPassageObj(q);
     let passageHeaderHtml = '';
     if (q.passageId && !printedPassages.has(q.passageId)) {
@@ -3546,9 +3573,9 @@ function renderPaperSheet() {
       });
       return `
         ${passageHeaderHtml}
-        <div class="pq">
+        <div class="pq" data-print-qno="${qNo}">
           <div class="pq-title">
-            <span class="pq-no">${idx + 1}.</span>
+            <span class="pq-no">${qNo}.</span>
               <div class="font-kai" style="font-size:15.5pt;line-height:2.1;">
               <small style="font-family:var(--font);font-size:10pt;color:#555;">[${q.code || q.category || '國字注音'}]</small>
               ${stemWithBoxes}
@@ -3560,25 +3587,37 @@ function renderPaperSheet() {
       `;
     } else {
       const isClozeSub = !!(pObj && pObj.text && (q.passageKind || pObj.kind) === 'cloze_bank');
+      const optCols = (window.PrintQRCore && typeof window.PrintQRCore.computeOptionColumns === 'function')
+        ? window.PrintQRCore.computeOptionColumns(q.options, { compact: false })
+        : 2;
       const optsHtml = isClozeSub
         ? ''
         : (q.options || []).map((o, oi) => `<div>(${o.label || ['A','B','C','D'][oi] || (oi+1)}) ${o.text}</div>`).join('');
       return `
         ${passageHeaderHtml}
-        <div class="pq">
+        <div class="pq" data-print-qno="${qNo}">
           <div class="pq-title">
-            <span class="pq-no">${idx + 1}.</span>
+            <span class="pq-no">${qNo}.</span>
             <div style="flex:1;">
               <div><b>(　　)</b> <small style="font-size:9.5pt;color:#555;">[${q.code || q.category || ''}]</small> ${String(q.question || '').replace(/\n/g, '<br>')}</div>
               ${q.questionImage ? `<div><img src="${q.questionImage}" alt="附圖" class="print-q-img"></div>` : ''}
-              ${optsHtml ? `<div class="print-mcq-grid" style="margin-top:6px;font-size:12.5pt;">${optsHtml}</div>` : ''}
+              ${optsHtml ? `<div class="print-mcq-grid cols-${optCols}" style="margin-top:6px;font-size:12.5pt;">${optsHtml}</div>` : ''}
               ${renderParentNote(q)}
             </div>
           </div>
         </div>
       `;
     }
-  }).join('');
+  };
+
+  const questionsHtml = sections.map(sec => `
+    <section class="print-section print-section-${sec.id}">
+      <h3 class="print-section-head">${sec.chineseNo}、${escapeHtml(sec.title)} <small>（第 ${sec.startNo}${sec.endNo > sec.startNo ? `～${sec.endNo}` : ''} 題，共 ${sec.count} 題）</small></h3>
+      <div class="print-section-body">
+        ${sec.items.map(({ item, qNo }) => renderPaperQuestionHtml(item, qNo)).join('')}
+      </div>
+    </section>
+  `).join('');
 
   const batchLabel = (Array.isArray(cascade.activeBatches) && !cascade.activeBatches.includes('ALL'))
     ? PRINT_BATCH_DEFS.filter(b => b.id !== 'ALL' && cascade.activeBatches.includes(b.id)).map(b => b.label).join('＋')
@@ -3784,7 +3823,6 @@ function checkDeepLinkOnLoad() {
     if (matched.length > 0) {
       if (window.BoardSortCore) {
         matched = BoardSortCore.attachOrigNo(matched, { force: true });
-        matched = BoardSortCore.sortItems(matched, state.boardSortMode, getBoardSortOpts());
       }
       window.history.replaceState({}, document.title, window.location.pathname);
       const isErrMode = resolved.modeParam === 'error_book';
@@ -3792,6 +3830,7 @@ function checkDeepLinkOnLoad() {
         ? `🔥 A4 錯題卷掃碼對答案 (${matched.length}題)`
         : `🖨️ A4 考卷掃碼對答案 (${matched.length}題)`;
       state.quizMode = isErrMode ? 'error_book' : 'qr_sheet';
+      state.quizPreserveOrder = true;
       state.currentUnitId = null;
       state.currentTopicId = null;
       state.quizQuestions = matched;
